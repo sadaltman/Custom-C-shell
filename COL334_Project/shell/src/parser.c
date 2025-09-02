@@ -3,6 +3,7 @@
 #include <string.h>
 #include <ctype.h>
 #include <stdbool.h> 
+#include <parser.h>
 
 static char **tokens = NULL;
 static int current_token = 0;
@@ -185,4 +186,18 @@ bool parse_input(const char *input) {
     free_tokens();
     return success;
 }
-
+void free_command_line(CommandLine *cmd_line) {
+    if (!cmd_line) return;
+    for (int i = 0; i < cmd_line->num_commands; i++) {
+        Command *command = cmd_line->commands[i];
+        if (command) {
+            for (int j = 0; j < command->argc; j++) {
+                free(command->argv[j]);
+            }
+            free(command->argv);
+            free(command);
+        }
+    }
+    free(cmd_line->commands);
+    free(cmd_line);
+}
