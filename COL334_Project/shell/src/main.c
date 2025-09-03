@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <builtins.h>
+
 int main() {
     init_shell();
     init_log();
@@ -23,23 +24,27 @@ int main() {
             printf("\nlogout\n");
             break;
         }
-        line[strcspn(line, "\n")] = 0; 
+        line[strcspn(line, "\n")] = 0;
 
         if (strlen(line) == 0) continue;
+
+        add_to_log(line);
 
         if (!parse_input(line)) {
             printf("Invalid Syntax!\n");
         } else {
-            
-            CommandLine *cmd_line = build_command_line(line);
-            
-            add_to_log(line);
+            char *line_copy = strdup(line);
+            char *command = strtok(line_copy, ";");
 
-            
-            execute_command_line(cmd_line);
-
-            
-            free_command_line(cmd_line);
+            while (command != NULL) {
+                if (strlen(command) > 0) {
+                    CommandLine *cmd_line = build_command_line(command);
+                    execute_command_line(cmd_line);
+                    free_command_line(cmd_line);
+                }
+                command = strtok(NULL, ";");
+            }
+            free(line_copy);
         }
     }
     free(line);
