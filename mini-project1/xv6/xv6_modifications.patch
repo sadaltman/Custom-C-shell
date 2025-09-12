@@ -1,5 +1,5 @@
 diff --git a/Makefile b/Makefile
-index 2d5f9e4..c5590cb 100644
+index 2d5f9e4..fdb0e30 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -59,7 +59,7 @@ LD = $(TOOLPREFIX)ld
@@ -30,7 +30,7 @@ index 2d5f9e4..c5590cb 100644
  # Disable PIE when possible (for Ubuntu 16.10 toolchain)
  ifneq ($(shell $(CC) -dumpspecs 2>/dev/null | grep -e '[^f]no-pie'),)
  CFLAGS += -fno-pie -no-pie
-@@ -142,6 +154,12 @@ UPROGS=\
+@@ -142,6 +154,13 @@ UPROGS=\
  	$U/_logstress\
  	$U/_forphan\
  	$U/_dorphan\
@@ -38,7 +38,8 @@ index 2d5f9e4..c5590cb 100644
 +	$U/_fcfs\
 +	$U/_fcfs_test2\
 +	$U/_schedulertest\
-+	$U/_mlfqtest
++	$U/_mlfqtest\
++	$U/_scheduler_test\
 +
  
  fs.img: mkfs/mkfs README $(UPROGS)
@@ -1034,6 +1035,40 @@ index 0000000..dbc4b6a
 +}
 +
 +  //LLM GENERATED CODE BEGINS
+diff --git a/user/scheduler_test.c b/user/scheduler_test.c
+new file mode 100644
+index 0000000..7fd9809
+--- /dev/null
++++ b/user/scheduler_test.c
+@@ -0,0 +1,28 @@
++#include "kernel/types.h"
++#include "kernel/stat.h"
++#include "user/user.h"
++#include "kernel/fcntl.h"
++
++#define NFORK 10
++#define IO 5
++
++int main() {
++  int n, pid;
++  
++  for (n = 0; n < NFORK; n++) {
++    pid = fork();
++    if (pid < 0)
++      break;
++    if (pid == 0) {
++      if (n < IO) {
++        pause(200); // IO-bound process
++      } else {
++        for (volatile int i = 0; i < 1000000000; i++) {} // CPU-bound process
++      }
++      // printf("\nProcess %d finished\n", n);
++      exit(0);
++    }
++  }
++  exit(0);
++}
++
 diff --git a/user/schedulertest.c b/user/schedulertest.c
 new file mode 100644
 index 0000000..514385e
