@@ -1,0 +1,1148 @@
+diff --git a/Makefile b/Makefile
+index 2d5f9e4..c5590cb 100644
+--- a/Makefile
++++ b/Makefile
+@@ -59,7 +59,7 @@ LD = $(TOOLPREFIX)ld
+ OBJCOPY = $(TOOLPREFIX)objcopy
+ OBJDUMP = $(TOOLPREFIX)objdump
+ 
+-CFLAGS = -Wall -Werror -Wno-unknown-attributes -O -fno-omit-frame-pointer -ggdb -gdwarf-2
++CFLAGS = -Wall -Werror -O -fno-omit-frame-pointer -ggdb -gdwarf-2
+ CFLAGS += -MD
+ CFLAGS += -mcmodel=medany
+ CFLAGS += -ffreestanding
+@@ -73,6 +73,18 @@ CFLAGS += -fno-builtin-printf -fno-builtin-fprintf -fno-builtin-vprintf
+ CFLAGS += -I.
+ CFLAGS += $(shell $(CC) -fno-stack-protector -E -x c /dev/null >/dev/null 2>&1 && echo -fno-stack-protector)
+ 
++# Add this block for scheduler selection
++ifeq ($(SCHEDULER), FCFS)
++CFLAGS += -DFCFS
++endif
++ifeq ($(SCHEDULER), CFS)
++CFLAGS += -DCFS
++endif
++ifeq ($(SCHEDULER), MLFQ)
++CFLAGS += -DMLFQ
++endif
++
++
+ # Disable PIE when possible (for Ubuntu 16.10 toolchain)
+ ifneq ($(shell $(CC) -dumpspecs 2>/dev/null | grep -e '[^f]no-pie'),)
+ CFLAGS += -fno-pie -no-pie
+@@ -142,6 +154,12 @@ UPROGS=\
+ 	$U/_logstress\
+ 	$U/_forphan\
+ 	$U/_dorphan\
++	$U/_readcount\
++	$U/_fcfs\
++	$U/_fcfs_test2\
++	$U/_schedulertest\
++	$U/_mlfqtest
++
+ 
+ fs.img: mkfs/mkfs README $(UPROGS)
+ 	mkfs/mkfs fs.img README $(UPROGS)
+diff --git a/kernel/defs.h b/kernel/defs.h
+index 122d9ca..df689cf 100644
+--- a/kernel/defs.h
++++ b/kernel/defs.h
+@@ -101,6 +101,8 @@ void            yield(void);
+ int             either_copyout(int user_dst, uint64 dst, void *src, uint64 len);
+ int             either_copyin(void *dst, int user_src, uint64 src, uint64 len);
+ void            procdump(void);
++extern uint total_read_count;
++extern struct spinlock read_count_lock;
+ 
+ // swtch.S
+ void            swtch(struct context*, struct context*);
+diff --git a/kernel/fs.h b/kernel/fs.h
+index 18d0dd0..139dcc9 100644
+--- a/kernel/fs.h
++++ b/kernel/fs.h
+@@ -53,10 +53,8 @@ struct dinode {
+ // Directory is a file containing a sequence of dirent structures.
+ #define DIRSIZ 14
+ 
+-// The name field may have DIRSIZ characters and not end in a NUL
+-// character.
+ struct dirent {
+   ushort inum;
+-  char name[DIRSIZ] __attribute__((nonstring));
++  char name[DIRSIZ];
+ };
+ 
+diff --git a/kernel/param.h b/kernel/param.h
+index cd2a41c..d2e54be 100644
+--- a/kernel/param.h
++++ b/kernel/param.h
+@@ -13,3 +13,7 @@
+ #define MAXPATH      128   // maximum file path name
+ #define USERSTACK    1     // user stack pages
+ 
++// MLFQ scheduler parameters
++#define NQUEUE       4     // number of MLFQ priority queues
++#define BOOST_INTERVAL 48  // priority boost interval in ticks
++
+diff --git a/kernel/proc.c b/kernel/proc.c
+index 9d6cf3f..0af5488 100644
+--- a/kernel/proc.c
++++ b/kernel/proc.c
+@@ -15,9 +15,15 @@ struct proc *initproc;
+ int nextpid = 1;
+ struct spinlock pid_lock;
+ 
++// MLFQ: Time slices for each priority queue
++int timeslice[NQUEUE] = {1, 4, 8, 16};
++
+ extern void forkret(void);
+ static void freeproc(struct proc *p);
+ 
++uint total_read_count = 0;
++struct spinlock read_count_lock;
++
+ extern char trampoline[]; // trampoline.S
+ 
+ // helps ensure that wakeups of wait()ing
+@@ -29,6 +35,9 @@ struct spinlock wait_lock;
+ // Allocate a page for each process's kernel stack.
+ // Map it high in memory, followed by an invalid
+ // guard page.
++
++
++
+ void
+ proc_mapstacks(pagetable_t kpgtbl)
+ {
+@@ -51,6 +60,7 @@ procinit(void)
+   
+   initlock(&pid_lock, "nextpid");
+   initlock(&wait_lock, "wait_lock");
++  initlock(&read_count_lock, "readcount"); // READ COUNT
+   for(p = proc; p < &proc[NPROC]; p++) {
+       initlock(&p->lock, "proc");
+       p->state = UNUSED;
+@@ -125,6 +135,64 @@ found:
+   p->pid = allocpid();
+   p->state = USED;
+ 
++  acquire(&tickslock);
++  p->creation_time = ticks;
++  release(&tickslock);
++
++  //LLM GENERATED CODE BEGINS
++  // NEW IMPLEMENTATION:
++  uint seed;
++
++  // Safely read the global ticks variable
++  acquire(&tickslock);
++  // Create a unique seed by XORing ticks with the unique PID
++  seed = ticks ^ p->pid; 
++  release(&tickslock);
++
++  // Use a simple LCG formula on our unique seed
++  p->nice = (seed * 1664525 + 1013904223) % 40 - 20;
++
++  #if defined(CFS)
++    // For CFS, initialize vruntime to the current minimum vruntime
++    // among all runnable processes to ensure fairness.
++    struct proc *proc_iter;
++    uint64 min_vruntime = -1; // Represents positive infinity
++    int found_runnable = 0;
++
++    // We must release p->lock to acquire other locks
++    release(&p->lock);
++
++    for (proc_iter = proc; proc_iter < &proc[NPROC]; proc_iter++) {
++      acquire(&proc_iter->lock);
++      if (proc_iter->state == RUNNABLE) {
++        if (!found_runnable || proc_iter->vruntime < min_vruntime) {
++          min_vruntime = proc_iter->vruntime;
++          found_runnable = 1;
++        }
++      }
++      release(&proc_iter->lock);
++    }
++
++    // Re-acquire the lock for the new process
++    acquire(&p->lock);
++    
++    if (found_runnable) {
++      p->vruntime = min_vruntime;
++    } else {
++      p->vruntime = 0; // No other runnable process, so start at 0
++    }
++  #else
++    // For other schedulers, default to 0
++    p->vruntime = 0;
++  #endif
++
++  // MLFQ: Initialize MLFQ scheduling fields
++  p->queue = 0;           // Start in highest priority queue
++  p->ticks_in_slice = 0;  // No ticks used yet
++
++  // --- END OF FIX ---
++//LLM GENERATED CODE ENDS
++
+   // Allocate a trapframe page.
+   if((p->trapframe = (struct trapframe *)kalloc()) == 0){
+     freeproc(p);
+@@ -426,38 +494,197 @@ scheduler(void)
+ 
+   c->proc = 0;
+   for(;;){
+-    // The most recent process to run may have had interrupts
+-    // turned off; enable them to avoid a deadlock if all
+-    // processes are waiting. Then turn them back off
+-    // to avoid a possible race between an interrupt
+-    // and wfi.
++    // Enable interrupts to avoid deadlock, then disable for wfi.
+     intr_on();
+     intr_off();
+ 
+     int found = 0;
++  //LLM GENERATED CODE BEGINS
++
++#if defined(FCFS)
++    // printf("Hi\n");
++    // FCFS SCHEDULER
++    struct proc *earliest_proc = 0;
++
++    // Find the runnable process with the earliest creation time.
++    for(p = proc; p < &proc[NPROC]; p++) {
++      acquire(&p->lock);
++      if(p->state == RUNNABLE) {
++        if(earliest_proc == 0 || p->creation_time < earliest_proc->creation_time) {
++          if(earliest_proc) {
++            release(&earliest_proc->lock);
++          }
++          earliest_proc = p;
++          continue;
++        }
++      }
++      release(&p->lock);
++    }
++
++    if(earliest_proc) {
++      // Found a process to run.
++      found = 1;
++
++      // Switch to chosen process.
++      earliest_proc->state = RUNNING;
++      c->proc = earliest_proc;
++      swtch(&c->context, &earliest_proc->context);
++
++      // Process is done running for now.
++      c->proc = 0;
++      release(&earliest_proc->lock);
++    }
++
++#elif defined(CFS)
++    // COMPLETELY FAIR SCHEDULER (CFS)
++    struct proc *min_vruntime_proc = 0;
++    uint64 min_vruntime = -1; // Represents positive infinity
++    int runnable_procs = 0;
++
++    // Count runnable processes
++    for(p = proc; p < &proc[NPROC]; p++) {
++      if(p->state == RUNNABLE) {
++        runnable_procs++;
++      }
++    }
++
++    // Find the process with the minimum vruntime
++    if(runnable_procs > 0) {
++      for(p = proc; p < &proc[NPROC]; p++) {
++        acquire(&p->lock);
++        if(p->state == RUNNABLE) {
++          if(min_vruntime_proc == 0 || p->vruntime < min_vruntime) {
++            if(min_vruntime_proc) {
++              release(&min_vruntime_proc->lock);
++            }
++            min_vruntime = p->vruntime;
++            min_vruntime_proc = p;
++            continue; // Keep the lock on the new minimum process
++          }
++        }
++        release(&p->lock);
++      }
++    }
++
++    if(min_vruntime_proc) {
++      found = 1;
++      // --- LOGGING LOGIC ---
++      // Only print the logs if there is competition (>1 process).
++      if (runnable_procs > 1) {
++        printf("[Scheduler Tick]\n");
++        // Re-scan to print the current state of all runnable procs
++        for(p = proc; p < &proc[NPROC]; p++) {
++          if(p->state == RUNNABLE) {
++            printf("PID: %d | vRuntime: %ld\n", p->pid, p->vruntime);
++          }
++        }
++        printf("--> Scheduling PID %d (lowest vRuntime)\n\n", min_vruntime_proc->pid);
++      }
++
++          acquire(&tickslock);
++      min_vruntime_proc->trapframe->start_tick = ticks;
++      release(&tickslock);
++
++      min_vruntime_proc->state = RUNNING;
++      c->proc = min_vruntime_proc;
++
++      swtch(&c->context, &min_vruntime_proc->context);
++
++      // Process is done running for now.
++      c->proc = 0;
++      release(&min_vruntime_proc->lock);
++    }
++
++#elif defined(MLFQ)
++    // MULTI-LEVEL FEEDBACK QUEUE SCHEDULER (MLFQ)
++    
++    // First, count processes in each queue and check if we should print debug info
++    int queue_counts[NQUEUE] = {0, 0, 0, 0};
++    int total_runnable = 0;
++    
++    for(p = proc; p < &proc[NPROC]; p++) {
++      if(p->state == RUNNABLE) {
++        total_runnable++;
++        if(p->queue < NQUEUE) {
++          queue_counts[p->queue]++;
++        }
++      }
++    }
++    
++    // Print debug info if there are runnable processes
++    if(total_runnable > 0) {
++      printf("[MLFQ Scheduler Tick] Total runnable: %d\n", total_runnable);
++      
++      // Print queue contents
++      for(int q = 0; q < NQUEUE; q++) {
++        printf("Queue %d (slice=%d): ", q, timeslice[q]);
++        if(queue_counts[q] == 0) {
++          printf("EMPTY\n");
++        } else {
++          printf("(%d procs) ", queue_counts[q]);
++          for(p = proc; p < &proc[NPROC]; p++) {
++            if(p->state == RUNNABLE && p->queue == q) {
++              printf("PID:%d(ticks:%d) ", p->pid, p->ticks_in_slice);
++            }
++          }
++          printf("\n");
++        }
++      }
++    }
++    
++    // Try each queue from highest priority (0) to lowest (3)
++    for(int q = 0; q < NQUEUE; q++) {
++      for(p = proc; p < &proc[NPROC]; p++) {
++        acquire(&p->lock);
++        if(p->state == RUNNABLE && p->queue == q) {
++          // Found a runnable process in queue q
++          found = 1;
++          
++          printf("--> Scheduling PID %d from Queue %d (ticks_in_slice=%d)\n\n", 
++                 p->pid, q, p->ticks_in_slice);
++          
++          // Switch to chosen process
++          p->state = RUNNING;
++          c->proc = p;
++          swtch(&c->context, &p->context);
++          
++          // Process is done running for now
++          c->proc = 0;
++          release(&p->lock);
++          break; // Exit inner loop after running one process
++        }
++        release(&p->lock);
++      }
++      if(found) break; // Exit outer loop if we ran a process
++    }
++    
++#else
++    // printf("bye\n");
++    // DEFAULT ROUND ROBIN SCHEDULER (Your original code)
+     for(p = proc; p < &proc[NPROC]; p++) {
+       acquire(&p->lock);
+       if(p->state == RUNNABLE) {
+-        // Switch to chosen process.  It is the process's job
+-        // to release its lock and then reacquire it
+-        // before jumping back to us.
++        // Switch to chosen process.
+         p->state = RUNNING;
+         c->proc = p;
+         swtch(&c->context, &p->context);
+ 
+         // Process is done running for now.
+-        // It should have changed its p->state before coming back.
+         c->proc = 0;
+         found = 1;
+       }
+       release(&p->lock);
+     }
++#endif
++
++    // If no process was found by either scheduler,
++    // wait for an interrupt.
+     if(found == 0) {
+-      // nothing to run; stop running on this core until an interrupt.
+       asm volatile("wfi");
+     }
+   }
+ }
++  //LLM GENERATED CODE BEGINS
+ 
+ // Switch to scheduler.  Must hold only p->lock
+ // and have changed proc->state. Saves and restores
+@@ -493,6 +720,7 @@ yield(void)
+   struct proc *p = myproc();
+   acquire(&p->lock);
+   p->state = RUNNABLE;
++  p->ticks_in_slice = 0; // MLFQ: Reset slice counter on voluntary yield
+   sched();
+   release(&p->lock);
+ }
+@@ -655,8 +883,7 @@ either_copyin(void *dst, int user_src, uint64 src, uint64 len)
+     return 0;
+   }
+ }
+-
+-// Print a process listing to console.  For debugging.
++// Print a process listing to console. For debugging.
+ // Runs when user types ^P on console.
+ // No lock to avoid wedging a stuck machine further.
+ void
+@@ -674,6 +901,18 @@ procdump(void)
+   char *state;
+ 
+   printf("\n");
++    //LLM GENERATED CODE BEGINS
++
++  // Print a header based on the scheduler
++  #if defined(FCFS)
++    printf("PID\tSTATE\tNAME\tCREATED\n");
++  #elif defined(CFS)
++    printf("PID\tSTATE\tNAME\tVRUNTIME\n");
++  #else
++    printf("PID\tSTATE\tNAME\n");
++  #endif
++  //LLM GENERATED CODE ENDS
++
+   for(p = proc; p < &proc[NPROC]; p++){
+     if(p->state == UNUSED)
+       continue;
+@@ -681,7 +920,19 @@ procdump(void)
+       state = states[p->state];
+     else
+       state = "???";
+-    printf("%d %s %s", p->pid, state, p->name);
+-    printf("\n");
++  //LLM GENERATED CODE BEGINS
++
++    // Print scheduler-specific information
++    #if defined(FCFS)
++      // For FCFS, the creation_time is most important.
++      printf("%d\t%s\t%s\t%d\n", p->pid, state, p->name, p->creation_time);
++    #elif defined(CFS)
++      // For CFS, the vruntime is the key metric.
++      printf("%d\t%s\t%s\t%ld\n", p->pid, state, p->name, p->vruntime);
++    #else
++      // For default Round Robin, just the basics are needed.
++      printf("%d\t%s\t%s\n", p->pid, state, p->name);
++    #endif
++      //LLM GENERATED CODE ENDS
+   }
+ }
+diff --git a/kernel/proc.h b/kernel/proc.h
+index d021857..aef88f2 100644
+--- a/kernel/proc.h
++++ b/kernel/proc.h
+@@ -77,6 +77,7 @@ struct trapframe {
+   /* 264 */ uint64 t4;
+   /* 272 */ uint64 t5;
+   /* 280 */ uint64 t6;
++  uint64 start_tick; // To track the start tick of the process for CFS
+ };
+ 
+ enum procstate { UNUSED, USED, SLEEPING, RUNNABLE, RUNNING, ZOMBIE };
+@@ -91,6 +92,13 @@ struct proc {
+   int killed;                  // If non-zero, have been killed
+   int xstate;                  // Exit status to be returned to parent's wait
+   int pid;                     // Process ID
++  uint creation_time;          // For FCFS, Add this line to store creation time
++  int nice;                    // For CFS, Nice value for priority
++  uint64 vruntime;             // For CFS, Virtual runtime
++  
++  // MLFQ scheduling fields
++  int queue;                   // Current MLFQ queue (0 = highest, 3 = lowest)
++  int ticks_in_slice;          // Ticks used in current time slice
+ 
+   // wait_lock must be held when using this:
+   struct proc *parent;         // Parent process
+diff --git a/kernel/syscall.c b/kernel/syscall.c
+index 076d965..4c668a3 100644
+--- a/kernel/syscall.c
++++ b/kernel/syscall.c
+@@ -101,6 +101,8 @@ extern uint64 sys_unlink(void);
+ extern uint64 sys_link(void);
+ extern uint64 sys_mkdir(void);
+ extern uint64 sys_close(void);
++extern uint64 sys_getreadcount(void); // // to return the number of bytes read
++extern uint64 sys_procinfo(void);     // get process information including MLFQ queue
+ 
+ // An array mapping syscall numbers from syscall.h
+ // to the function that handles the system call.
+@@ -126,6 +128,8 @@ static uint64 (*syscalls[])(void) = {
+ [SYS_link]    sys_link,
+ [SYS_mkdir]   sys_mkdir,
+ [SYS_close]   sys_close,
++[SYS_getreadcount] sys_getreadcount, // // to return the number of bytes read
++[SYS_procinfo] sys_procinfo,         // get process information including MLFQ queue
+ };
+ 
+ void
+@@ -134,6 +138,10 @@ syscall(void)
+   int num;
+   struct proc *p = myproc();
+ 
++  if(p->state == RUNNING) {
++    p->trapframe->start_tick = ticks; // Update start_tick on each syscall
++  }
++
+   num = p->trapframe->a7;
+   if(num > 0 && num < NELEM(syscalls) && syscalls[num]) {
+     // Use num to lookup the system call function for num, call it,
+diff --git a/kernel/syscall.h b/kernel/syscall.h
+index 3dd926d..d1a4fed 100644
+--- a/kernel/syscall.h
++++ b/kernel/syscall.h
+@@ -20,3 +20,5 @@
+ #define SYS_link   19
+ #define SYS_mkdir  20
+ #define SYS_close  21
++#define SYS_getreadcount 22 // // return the number of bytes read
++#define SYS_procinfo 23     // get process information including MLFQ queue
+\ No newline at end of file
+diff --git a/kernel/sysfile.c b/kernel/sysfile.c
+index d8234ce..251a5df 100644
+--- a/kernel/sysfile.c
++++ b/kernel/sysfile.c
+@@ -75,8 +75,23 @@ sys_read(void)
+   argaddr(1, &p);
+   argint(2, &n);
+   if(argfd(0, 0, &f) < 0)
++  {
+     return -1;
+-  return fileread(f, p, n);
++  }
++
++  // Instead of returning directly, store the result first.
++  int bytes_read = fileread(f, p, n);
++
++  // Now, add the logic to update the counter.
++  if (bytes_read > 0)
++  {
++    acquire(&read_count_lock);
++    total_read_count += bytes_read;
++    release(&read_count_lock);
++  }
++
++  // Finally, return the stored result.
++  return bytes_read;
+ }
+ 
+ uint64
+diff --git a/kernel/sysproc.c b/kernel/sysproc.c
+index 3044d00..63c5f00 100644
+--- a/kernel/sysproc.c
++++ b/kernel/sysproc.c
+@@ -7,6 +7,8 @@
+ #include "proc.h"
+ #include "vm.h"
+ 
++extern struct proc proc[NPROC]; // External declaration for proc array
++
+ uint64
+ sys_exit(void)
+ {
+@@ -105,3 +107,42 @@ sys_uptime(void)
+   release(&tickslock);
+   return xticks;
+ }
++
++// Add this entire function
++uint64
++sys_getreadcount(void)
++{
++  uint count;
++
++  acquire(&read_count_lock);
++  count = total_read_count;
++  release(&read_count_lock);
++  
++  return count;
++}
++
++// MLFQ: Get process information including queue level
++uint64
++sys_procinfo(void)
++{
++  int pid;
++  struct proc *p;
++  
++  argint(0, &pid);
++  
++  // Find the process with given PID
++  for(p = proc; p < &proc[NPROC]; p++){
++    acquire(&p->lock);
++    if(p->pid == pid && p->state != UNUSED){
++      int queue = p->queue;
++      int ticks_in_slice = p->ticks_in_slice;
++      release(&p->lock);
++      
++      // Return queue level in high 16 bits, ticks in low 16 bits
++      return (queue << 16) | (ticks_in_slice & 0xFFFF);
++    }
++    release(&p->lock);
++  }
++  
++  return -1; // Process not found
++}
+diff --git a/kernel/trap.c b/kernel/trap.c
+index a41cd69..636dabc 100644
+--- a/kernel/trap.c
++++ b/kernel/trap.c
+@@ -10,6 +10,8 @@ struct spinlock tickslock;
+ uint ticks;
+ 
+ extern char trampoline[], uservec[];
++extern struct proc proc[NPROC]; 
++extern int timeslice[NQUEUE]; // MLFQ: Time slices for each queue 
+ 
+ // in kernelvec.S, calls kerneltrap().
+ void kernelvec();
+@@ -44,7 +46,7 @@ usertrap(void)
+ 
+   // send interrupts and exceptions to kerneltrap(),
+   // since we're now in the kernel.
+-  w_stvec((uint64)kernelvec);  //DOC: kernelvec
++  w_stvec((uint64)kernelvec);
+ 
+   struct proc *p = myproc();
+   
+@@ -79,11 +81,83 @@ usertrap(void)
+ 
+   if(killed(p))
+     kexit(-1);
++  // This is the main block you need to change.
++  // Replace your old "if(which_dev == 2)" block with this.
++  //LLM generated code begins    
++#if defined(CFS)
++  // CFS timer interrupt logic
++  // This weight array is used to calculate vruntime increment.
++  // It can be defined here as it's only used in this context.
++  static const int nice_to_weight[40] = {
++  /* -20 */ 88761, 71755, 56483, 46273, 36291,
++  /* -15 */ 29154, 23254, 18705, 14949, 11916,
++  /* -10 */  9548,  7620,  6100,  4904,  3906,
++  /* -5 */  3121,  2501,  1991,  1586,  1277,
++  /* 0 */  1024,   820,   655,   526,   423,
++  /* 5 */   335,   272,   215,   172,   137,
++  /* 10 */   110,    87,    70,    56,    45,
++  /* 15 */    36,    29,    23,    18,    15,
++  };
++
++
++  if(which_dev == 2) { // It's a timer interrupt
++    // 1. Update vruntime
++    // The weight is looked up from the array based on the process's nice value.
++    int weight = nice_to_weight[p->nice + 20];
++    // The vruntime increase is inversely proportional to the weight.
++    p->vruntime += (1024 * 100) / weight;
++
++    // 2. Calculate the time slice
++    int runnable_procs = 0;
++    struct proc *proc_iter;
++    for(proc_iter = proc; proc_iter < &proc[NPROC]; proc_iter++) {
++        if(proc_iter->state == RUNNABLE) {
++            runnable_procs++;
++        }
++    }
+ 
+-  // give up the CPU if this is a timer interrupt.
++    uint time_slice = 48 / (runnable_procs + 1); // target_latency / (num_runnable + current_proc)
++    if(time_slice < 3) {
++        time_slice = 3; // Enforce minimum time slice
++    }
++
++    // 3. Check for preemption
++    // If the process has used up its time slice, yield the CPU.
++    if((ticks - p->trapframe->start_tick) >= time_slice) {
++      yield();
++    }
++  }
++#elif defined(MLFQ)
++  // MLFQ timer interrupt logic
++  if(which_dev == 2) { // Timer interrupt
++    // MLFQ: Handle running process time slice and demotion
++    if(p && p->state == RUNNING){
++      p->ticks_in_slice++;
++      if(p->ticks_in_slice >= timeslice[p->queue]){
++        printf("[TIME SLICE EXPIRED] PID %d used %d ticks in Queue %d", 
++               p->pid, p->ticks_in_slice, p->queue);
++        
++        // Demote if not already in lowest queue
++        if(p->queue < NQUEUE - 1) {
++          p->queue++;
++          printf(", demoted to Queue %d\n", p->queue);
++        } else {
++          printf(", staying in Queue %d (lowest)\n", p->queue);
++        }
++        
++        p->ticks_in_slice = 0;
++        yield(); // Force context switch
++      }
++    }
++  }
++#elif defined(FCFS)
++  // FCFS SCHEDULER: No preemption on timer interrupt. Do nothing.
++#else
++  // DEFAULT ROUND ROBIN SCHEDULER: Yield on every timer interrupt.
+   if(which_dev == 2)
+     yield();
+-
++#endif
++// LLM GENERATED CODE ENDS
+   prepare_return();
+ 
+   // the user page table to switch to, for trampoline.S
+@@ -168,6 +242,30 @@ clockintr()
+     acquire(&tickslock);
+     ticks++;
+     wakeup(&ticks);
++  //LLM GENERATED CODE BEGINS
++#if defined(MLFQ)
++    // MLFQ: Priority boost every BOOST_INTERVAL ticks
++    if(ticks % BOOST_INTERVAL == 0){
++      printf("[PRIORITY BOOST at tick %d] Moving all processes to Queue 0\n", ticks);
++      struct proc *p_iter;
++      int boosted_count = 0;
++      for(p_iter = proc; p_iter < &proc[NPROC]; p_iter++){
++        acquire(&p_iter->lock);
++        if(p_iter->state != UNUSED){
++          if(p_iter->queue > 0) {
++            printf("  Boosting PID %d from Queue %d to Queue 0\n", p_iter->pid, p_iter->queue);
++            boosted_count++;
++          }
++          p_iter->queue = 0;           // Move to highest priority queue
++          p_iter->ticks_in_slice = 0;  // Reset slice counter
++        }
++        release(&p_iter->lock);
++      }
++      printf("  Total processes boosted: %d\n\n", boosted_count);
++    }
++#endif
++      //LLM GENERATED CODE ENDS
++
+     release(&tickslock);
+   }
+ 
+diff --git a/user/fcfs.c b/user/fcfs.c
+new file mode 100644
+index 0000000..e4cf279
+--- /dev/null
++++ b/user/fcfs.c
+@@ -0,0 +1,44 @@
++#include "kernel/types.h"
++#include "kernel/stat.h"
++#include "user/user.h"
++
++// A simple function to waste some CPU time
++void spin()
++{
++  int i;
++  for (i = 0; i < 500000000; i++) {
++    asm volatile("nop"); // prevent the compiler from optimizing the loop away
++  }
++}
++
++int main(int argc, char *argv[])
++{
++  printf("FCFS test starting...\n");
++  int pid1 = fork();
++
++  if (pid1 == 0) {
++    // First child process
++    printf("Child 1: Start spinning\n");
++    spin();
++    printf("Child 1: Done\n");
++    exit(0);
++  }
++
++  // Parent process continues
++  int pid2 = fork();
++  if (pid2 == 0) {
++    // Second child process
++    printf("Child 2: Start spinning\n");
++    spin();
++    printf("Child 2: Done\n");
++    exit(0);
++  }
++
++  // Parent waits for both children to finish
++  printf("Parent: Waiting for children\n");
++  wait(0);
++  wait(0);
++  printf("Parent: Children finished, exiting.\n");
++
++  exit(0);
++}
+\ No newline at end of file
+diff --git a/user/fcfs_test2.c b/user/fcfs_test2.c
+new file mode 100644
+index 0000000..402b1cd
+--- /dev/null
++++ b/user/fcfs_test2.c
+@@ -0,0 +1,45 @@
++#include "kernel/types.h"
++#include "user/user.h"
++
++// Each child process will run this task, printing a unique character.
++void child_task(char c)
++{
++  for (int i = 0; i < 100; i++)
++  {
++    // Write one character at a time.
++    write(1, &c, 1);
++  }
++  // Use write for the final message to reduce garbling.
++  write(1, "\nChild '", 8);
++  write(1, &c, 1);
++  write(1, "' finished.\n", 11);
++  exit(0);
++}
++
++int
++main(void)
++{
++  write(1, "Starting scheduler test...\n", 27);
++
++  // Fork three child processes
++  if (fork() == 0)
++  {
++    child_task('A');
++  }
++  if (fork() == 0)
++  {
++    child_task('B');
++  }
++  if (fork() == 0)
++  {
++    child_task('C');
++  }
++
++  // Parent waits for all three children to exit
++  wait(0);
++  wait(0);
++  wait(0);
++
++  write(1, "Scheduler test finished.\n", 25);
++  exit(0);
++}
+\ No newline at end of file
+diff --git a/user/mlfqtest.c b/user/mlfqtest.c
+new file mode 100644
+index 0000000..d1a7527
+--- /dev/null
++++ b/user/mlfqtest.c
+@@ -0,0 +1,93 @@
++  //LLM GENERATED CODE BEGINS
++
++#include "kernel/types.h"
++#include "kernel/stat.h"
++#include "user/user.h"
++
++#define NUM_CHILDREN 5
++#define WORK_ITERATIONS 20000000
++
++void
++cpu_intensive_work(int child_id)
++{
++  int i, j;
++  volatile int sum = 0;
++  int my_pid = getpid();
++  
++  printf("Child %d (PID %d) starting work...\n", child_id, my_pid);
++  
++  // Show initial queue information
++  int info = procinfo(my_pid);
++  if(info >= 0) {
++    int queue = (info >> 16) & 0xFFFF;
++    int ticks = info & 0xFFFF;
++    printf("Child %d: Initial queue=%d, ticks_in_slice=%d\n", child_id, queue, ticks);
++  }
++  
++  for(i = 0; i < WORK_ITERATIONS; i++) {
++    for(j = 0; j < 10; j++) {
++      sum += i * j;
++    }
++    
++    // Show queue info periodically
++    if(i % (WORK_ITERATIONS / 4) == 0) {
++      int info = procinfo(my_pid);
++      if(info >= 0) {
++        int queue = (info >> 16) & 0xFFFF;
++        int ticks = info & 0xFFFF;
++        printf("Child %d: Progress %d%%, queue=%d, ticks_in_slice=%d\n", 
++               child_id, (i * 100) / WORK_ITERATIONS, queue, ticks);
++      }
++    }
++  }
++  
++  // Show final queue information
++  info = procinfo(my_pid);
++  if(info >= 0) {
++    int queue = (info >> 16) & 0xFFFF;
++    int ticks = info & 0xFFFF;
++    printf("Child %d: Final queue=%d, ticks_in_slice=%d, sum=%d\n", 
++           child_id, queue, ticks, sum);
++  }
++}
++
++int
++main(int argc, char *argv[])
++{
++  int i, pid, status;
++  int start_time, end_time;
++  
++  printf("Starting MLFQ test with %d children\n", NUM_CHILDREN);
++  printf("Queue 0: 1 tick, Queue 1: 4 ticks, Queue 2: 8 ticks, Queue 3: 16 ticks\n");
++  printf("Priority boost every 48 ticks\n\n");
++  
++  start_time = uptime();
++  
++  // Fork child processes
++  for(i = 0; i < NUM_CHILDREN; i++) {
++    pid = fork();
++    if(pid == 0) {
++      // Child process
++      int child_start = uptime();
++      cpu_intensive_work(i);
++      int child_end = uptime();
++      printf("Child %d runtime: %d ticks\n", i, child_end - child_start);
++      exit(0);
++    } else if(pid < 0) {
++      printf("Fork failed\n");
++      exit(1);
++    }
++  }
++  
++  // Parent waits for all children
++  for(i = 0; i < NUM_CHILDREN; i++) {
++    wait(&status);
++  }
++  
++  end_time = uptime();
++  printf("\nAll children completed. Total time: %d ticks\n", end_time - start_time);
++  
++  return 0;
++}
++
++  //LLM GENERATED CODE BEGINS
+diff --git a/user/printf.c b/user/printf.c
+index 75546f4..bbc29b8 100644
+--- a/user/printf.c
++++ b/user/printf.c
+@@ -17,7 +17,7 @@ printint(int fd, long long xx, int base, int sgn)
+ {
+   char buf[20];
+   int i, neg;
+-  unsigned long long x;
++  uint x;
+ 
+   neg = 0;
+   if(sgn && xx < 0){
+diff --git a/user/readcount.c b/user/readcount.c
+new file mode 100644
+index 0000000..dbc4b6a
+--- /dev/null
++++ b/user/readcount.c
+@@ -0,0 +1,65 @@
++  //LLM GENERATED CODE BEGINS
++
++#include "kernel/types.h"
++#include "kernel/stat.h"
++#include "user/user.h"
++#include "kernel/fcntl.h"
++
++int
++main(void)
++{
++  int initial_count, final_count;
++  char buf[100];
++  int fd;
++
++  // 1. Get initial read count
++  initial_count = getreadcount();
++  printf("Initial read count: %d\n", initial_count);
++
++  // 2. Read 100 bytes from a file
++  // Create a dummy file to read from
++  fd = open("dummy.txt", O_CREATE | O_WRONLY);
++  if (fd < 0)
++  {
++    printf("readcount: failed to create dummy.txt\n");
++    exit(1);
++  }
++  write(fd, "a", 150); // Write more than 100 bytes to ensure read succeeds
++  close(fd);
++
++  // Open for reading
++  fd = open("dummy.txt", O_RDONLY);
++  if (fd < 0)
++  {
++    printf("readcount: failed to open dummy.txt for reading\n");
++    exit(1);
++  }
++
++  int bytes_read = read(fd, buf, 100);
++  if (bytes_read < 0)
++  {
++    printf("readcount: read failed\n");
++    exit(1);
++  }
++  printf("Read %d bytes from dummy.txt\n", bytes_read);
++  close(fd);
++  unlink("dummy.txt"); // Clean up the dummy file
++
++  // 3. Get final read count and verify
++  final_count = getreadcount();
++  printf("Final read count: %d\n", final_count);
++  printf("Difference: %d\n", final_count - initial_count);
++
++  if (final_count - initial_count == bytes_read)
++  {
++    printf("Test PASSED!\n");
++  }
++  else
++  {
++    printf("Test FAILED!\n");
++  }
++
++  exit(0);
++}
++
++  //LLM GENERATED CODE BEGINS
+diff --git a/user/schedulertest.c b/user/schedulertest.c
+new file mode 100644
+index 0000000..514385e
+--- /dev/null
++++ b/user/schedulertest.c
+@@ -0,0 +1,62 @@
++  //LLM GENERATED CODE BEGINS
++
++#include "kernel/types.h"
++#include "kernel/stat.h"
++#include "user/user.h"
++
++#define NUM_CHILDREN 10
++#define WORK_ITERATIONS 50000000
++
++void
++cpu_intensive_work(int child_id)
++{
++  int i, j;
++  volatile int sum = 0;
++  
++  printf("Child %d starting work...\n", child_id);
++  
++  for(i = 0; i < WORK_ITERATIONS; i++) {
++    for(j = 0; j < 10; j++) {
++      sum += i * j;
++    }
++  }
++  
++  printf("Child %d finished work (sum=%d)\n", child_id, sum);
++}
++
++int
++main(int argc, char *argv[])
++{
++  int i, pid, status;
++  int start_time, end_time;
++  
++  printf("Starting scheduler test with %d children\n", NUM_CHILDREN);
++  start_time = uptime();
++  
++  // Fork child processes
++  for(i = 0; i < NUM_CHILDREN; i++) {
++    pid = fork();
++    if(pid == 0) {
++      // Child process
++      int child_start = uptime();
++      cpu_intensive_work(i);
++      int child_end = uptime();
++      printf("Child %d runtime: %d ticks\n", i, child_end - child_start);
++      exit(0);
++    } else if(pid < 0) {
++      printf("Fork failed\n");
++      exit(1);
++    }
++  }
++  
++  // Parent waits for all children
++  for(i = 0; i < NUM_CHILDREN; i++) {
++    wait(&status);
++  }
++  
++  end_time = uptime();
++  printf("All children completed. Total time: %d ticks\n", end_time - start_time);
++  
++  exit(0);
++}
++  //LLM GENERATED CODE ENDS
+diff --git a/user/ulib.c b/user/ulib.c
+index 45fadb0..a2f5a20 100644
+--- a/user/ulib.c
++++ b/user/ulib.c
+@@ -9,12 +9,11 @@
+ // wrapper so that it's OK if main() does not call exit().
+ //
+ void
+-start(int argc, char **argv)
++start()
+ {
+-  int r;
+-  extern int main(int argc, char **argv);
+-  r = main(argc, argv);
+-  exit(r);
++  extern int main();
++  main();
++  exit(0);
+ }
+ 
+ char*
+diff --git a/user/user.h b/user/user.h
+index ac84de9..c8e0624 100644
+--- a/user/user.h
++++ b/user/user.h
+@@ -24,6 +24,8 @@ int getpid(void);
+ char* sys_sbrk(int,int);
+ int pause(int);
+ int uptime(void);
++int getreadcount(void); // Add this line
++int procinfo(int pid);  // Get process MLFQ information
+ 
+ // ulib.c
+ int stat(const char*, struct stat*);
+diff --git a/user/usys.pl b/user/usys.pl
+index c5d4c3a..f73367d 100755
+--- a/user/usys.pl
++++ b/user/usys.pl
+@@ -42,3 +42,5 @@ entry("getpid");
+ entry("sbrk");
+ entry("pause");
+ entry("uptime");
++entry("getreadcount"); # Add this line
++entry("procinfo");     # Get process MLFQ information
