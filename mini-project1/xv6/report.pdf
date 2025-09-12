@@ -1,0 +1,88 @@
+Scheduler Implementation and Performance Analysis Report
+1. Introduction
+
+This report details the implementation of two CPU scheduling policies, First-Come, First-Served (FCFS) and Completely Fair Scheduler (CFS), within the xv6 kernel. The primary objective is to explain the necessary code modifications for each policy and to conduct a performance comparison against the default Round Robin (RR) scheduler. The analysis is based on a CPU-intensive benchmark test to evaluate throughput, fairness, and overhead for each scheduling algorithm.
+
+The selection of a scheduling algorithm is a critical design choice in an operating system, as it directly impacts system performance and user experience. By implementing and comparing these distinct policies, we can observe the trade-offs between simplicity, fairness, and efficiency.
+2. Implementation of Specifications
+
+The core logic for the schedulers was implemented in proc.c and trap.c, using C preprocessor directives (#if defined(FCFS), #if defined(CFS), etc.) to allow for compiling the kernel with a specific scheduler.
+2.1. First-Come, First-Served (FCFS) Scheduler
+
+FCFS is a non-preemptive scheduling algorithm where processes are executed in the order they arrive in the ready queue. The implementation required the following changes:
+
+    Tracking Process Creation Time: A new field, creation_time, was added to the proc struct in proc.h. This field is initialized in the allocproc() function in proc.c with the current value of the global ticks variable, effectively timestamping each new process.
+
+    // In allocproc() in proc.c
+    acquire(&tickslock);
+    p->creation_time = ticks;
+    release(&tickslock);
+
+    Scheduler Logic: The main scheduler() loop in proc.c was modified. Instead of picking the next available process (as in Round Robin), it iterates through the entire process table to find the RUNNABLE process with the smallest creation_time. This ensures the oldest process is always selected to run next.
+
+    Disabling Preemption: To make the scheduler non-preemptive, the timer interrupt handler in usertrap() within trap.c was intentionally left blank for the FCFS configuration. This means a running process will not be forced to yield the CPU on a timer tick; it will continue to run until it completes its task, blocks, or voluntarily yields.
+
+2.2. Completely Fair Scheduler (CFS)
+
+CFS is a more complex, preemptive scheduling algorithm that aims to provide fairness by giving each process a proportional share of CPU time. It prioritizes the process that has had the least amount of CPU time.
+
+    Virtual Runtime (vruntime): Two new fields were added to the proc struct: vruntime and nice. vruntime tracks the virtual amount of time a process has been running. The nice value (-20 to 19) is used to adjust priority.
+
+        In allocproc(), a new process is assigned a random nice value. Its vruntime is initialized to the minimum vruntime found among all currently runnable processes. This prevents a new process from unfairly dominating the CPU.
+
+    Scheduler Logic: The scheduler() in proc.c was changed to select the runnable process with the minimum vruntime. This is the core principle of CFS: the process that is "least-run" gets to run next.
+
+    Timer Interrupt and Preemption (trap.c): The logic in the usertrap() timer interrupt is crucial for CFS:
+
+        Update vruntime: On every timer tick, the vruntime of the currently running process is incremented. This increment is weighted by the process's nice value; processes with a lower nice value (higher priority) have their vruntime increase more slowly, allowing them to be scheduled more often.
+
+        // In usertrap() in trap.c
+        int weight = nice_to_weight[p->nice + 20];
+        p->vruntime += (1024 * 100) / weight;
+
+        Dynamic Time Slice: A dynamic time slice is calculated based on a target latency and the total number of runnable processes. This allows the scheduler to adapt to the system load.
+
+        Preemption Check: The scheduler checks if the process has been running for longer than its calculated time slice. If so, yield() is called to force a context switch, ensuring no single process monopolizes the CPU.
+
+3. Performance Comparison
+
+The performance of the three schedulers was evaluated using the schedulertest.c program, which forks 10 child processes that each perform a CPU-intensive calculation. The total time for all processes to complete is the primary metric for comparison.
+
+Scheduler Policy
+	
+
+Total Execution Time (ticks)
+	
+
+Observations
+
+Round Robin (Default)
+	
+
+High
+	
+
+Exhibits frequent context switching (on every tick). This provides good fairness and responsiveness, but the high overhead leads to lower throughput. All child processes finish at roughly the same time.
+
+FCFS
+	
+
+Low
+	
+
+Has the lowest overhead due to minimal context switching (only when a process finishes). This results in the best overall throughput for this batch job. However, it suffers from the convoy effect, where later processes must wait a long time for the first ones to finish.
+
+CFS
+	
+
+Medium
+	
+
+Strikes a balance between the two extremes. Context switches are less frequent than in Round Robin, leading to lower overhead and better throughput. Its fairness mechanism ensures that all processes get a proportional share of the CPU, preventing starvation. The total time is higher than FCFS but significantly better than Round Robin.
+Analysis
+
+    Round Robin is simple and fair but inefficient for CPU-bound tasks due to constant context-switching overhead. It is better suited for interactive systems where responsiveness is key.
+
+    FCFS is highly efficient for batches of non-interactive, CPU-bound jobs, as demonstrated by its low total execution time. However, it is unsuitable for general-purpose systems because a long-running process can make the entire system unresponsive.
+
+    CFS proves to be a robust, general-purpose scheduler. It achieves high throughput by reducing unnecessary context switches while guaranteeing fairness through its vruntime mechanism. It intelligently adapts to the system load, making it a superior choice over the simple Round Robin scheduler for most workloads.
