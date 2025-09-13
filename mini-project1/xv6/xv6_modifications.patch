@@ -1,5 +1,5 @@
 diff --git a/Makefile b/Makefile
-index 2d5f9e4..fdb0e30 100644
+index 2d5f9e4..8858c45 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -59,7 +59,7 @@ LD = $(TOOLPREFIX)ld
@@ -30,7 +30,7 @@ index 2d5f9e4..fdb0e30 100644
  # Disable PIE when possible (for Ubuntu 16.10 toolchain)
  ifneq ($(shell $(CC) -dumpspecs 2>/dev/null | grep -e '[^f]no-pie'),)
  CFLAGS += -fno-pie -no-pie
-@@ -142,6 +154,13 @@ UPROGS=\
+@@ -142,6 +154,14 @@ UPROGS=\
  	$U/_logstress\
  	$U/_forphan\
  	$U/_dorphan\
@@ -40,6 +40,7 @@ index 2d5f9e4..fdb0e30 100644
 +	$U/_schedulertest\
 +	$U/_mlfqtest\
 +	$U/_scheduler_test\
++	
 +
  
  fs.img: mkfs/mkfs README $(UPROGS)
@@ -86,7 +87,7 @@ index cd2a41c..d2e54be 100644
 +#define BOOST_INTERVAL 48  // priority boost interval in ticks
 +
 diff --git a/kernel/proc.c b/kernel/proc.c
-index 9d6cf3f..0af5488 100644
+index 9d6cf3f..17457ff 100644
 --- a/kernel/proc.c
 +++ b/kernel/proc.c
 @@ -15,9 +15,15 @@ struct proc *initproc;
@@ -123,13 +124,19 @@ index 9d6cf3f..0af5488 100644
    for(p = proc; p < &proc[NPROC]; p++) {
        initlock(&p->lock, "proc");
        p->state = UNUSED;
-@@ -125,6 +135,64 @@ found:
+@@ -125,6 +135,70 @@ found:
    p->pid = allocpid();
    p->state = USED;
  
 +  acquire(&tickslock);
 +  p->creation_time = ticks;
 +  release(&tickslock);
++
++  // Initialize timing fields for performance measurement
++  p->start_time = 0;
++  p->total_runtime = 0;
++  p->total_waittime = 0;
++  p->last_scheduled = 0;
 +
 +  //LLM GENERATED CODE BEGINS
 +  // NEW IMPLEMENTATION:
@@ -188,7 +195,7 @@ index 9d6cf3f..0af5488 100644
    // Allocate a trapframe page.
    if((p->trapframe = (struct trapframe *)kalloc()) == 0){
      freeproc(p);
-@@ -426,38 +494,197 @@ scheduler(void)
+@@ -426,38 +500,284 @@ scheduler(void)
  
    c->proc = 0;
    for(;;){
@@ -210,9 +217,12 @@ index 9d6cf3f..0af5488 100644
 +    struct proc *earliest_proc = 0;
 +
 +    // Find the runnable process with the earliest creation time.
-+    for(p = proc; p < &proc[NPROC]; p++) {
-+      acquire(&p->lock);
-+      if(p->state == RUNNABLE) {
+     for(p = proc; p < &proc[NPROC]; p++) {
+       acquire(&p->lock);
+       if(p->state == RUNNABLE) {
+-        // Switch to chosen process.  It is the process's job
+-        // to release its lock and then reacquire it
+-        // before jumping back to us.
 +        if(earliest_proc == 0 || p->creation_time < earliest_proc->creation_time) {
 +          if(earliest_proc) {
 +            release(&earliest_proc->lock);
@@ -228,12 +238,35 @@ index 9d6cf3f..0af5488 100644
 +      // Found a process to run.
 +      found = 1;
 +
++      // Update timing: process is about to start running
++      acquire(&tickslock);
++      uint current_ticks = ticks;
++      
++      // Calculate wait time since process became runnable
++      // Use last_scheduled if it exists, otherwise use creation_time
++      uint wait_start = (earliest_proc->last_scheduled > 0) ? earliest_proc->last_scheduled : earliest_proc->creation_time;
++      earliest_proc->total_waittime += current_ticks - wait_start;
++      
++      release(&tickslock);
++
 +      // Switch to chosen process.
 +      earliest_proc->state = RUNNING;
 +      c->proc = earliest_proc;
++      
++      acquire(&tickslock);
++      uint start_tick = ticks;
++      release(&tickslock);
++      
 +      swtch(&c->context, &earliest_proc->context);
 +
 +      // Process is done running for now.
++      // Update runtime
++      acquire(&tickslock);
++      uint end_tick = ticks;
++      earliest_proc->total_runtime += end_tick - start_tick;
++      earliest_proc->last_scheduled = end_tick;
++      release(&tickslock);
++      
 +      c->proc = 0;
 +      release(&earliest_proc->lock);
 +    }
@@ -284,16 +317,35 @@ index 9d6cf3f..0af5488 100644
 +        printf("--> Scheduling PID %d (lowest vRuntime)\n\n", min_vruntime_proc->pid);
 +      }
 +
-+          acquire(&tickslock);
++      // Update timing: process is about to start running
++      acquire(&tickslock);
++      uint current_ticks = ticks;
++      
++      // Calculate wait time since process became runnable
++      // Use last_scheduled if it exists, otherwise use creation_time
++      uint wait_start = (min_vruntime_proc->last_scheduled > 0) ? min_vruntime_proc->last_scheduled : min_vruntime_proc->creation_time;
++      min_vruntime_proc->total_waittime += current_ticks - wait_start;
++      
 +      min_vruntime_proc->trapframe->start_tick = ticks;
 +      release(&tickslock);
 +
 +      min_vruntime_proc->state = RUNNING;
 +      c->proc = min_vruntime_proc;
++      
++      acquire(&tickslock);
++      uint start_tick = ticks;
++      release(&tickslock);
 +
 +      swtch(&c->context, &min_vruntime_proc->context);
 +
 +      // Process is done running for now.
++      // Update runtime
++      acquire(&tickslock);
++      uint end_tick = ticks;
++      min_vruntime_proc->total_runtime += end_tick - start_tick;
++      min_vruntime_proc->last_scheduled = end_tick;
++      release(&tickslock);
++      
 +      c->proc = 0;
 +      release(&min_vruntime_proc->lock);
 +    }
@@ -346,12 +398,34 @@ index 9d6cf3f..0af5488 100644
 +          printf("--> Scheduling PID %d from Queue %d (ticks_in_slice=%d)\n\n", 
 +                 p->pid, q, p->ticks_in_slice);
 +          
++          // Update timing: process is about to start running
++          acquire(&tickslock);
++          uint current_ticks = ticks;
++          p->last_scheduled = current_ticks;
++          // Calculate wait time since last time it was scheduled
++          if(p->last_scheduled > 0) {
++            p->total_waittime += current_ticks - p->last_scheduled;
++          }
++          release(&tickslock);
++          
 +          // Switch to chosen process
 +          p->state = RUNNING;
 +          c->proc = p;
++          
++          acquire(&tickslock);
++          uint start_tick = ticks;
++          release(&tickslock);
++          
 +          swtch(&c->context, &p->context);
 +          
 +          // Process is done running for now
++          // Update runtime
++          acquire(&tickslock);
++          uint end_tick = ticks;
++          p->total_runtime += end_tick - start_tick;
++          p->last_scheduled = end_tick;
++          release(&tickslock);
++          
 +          c->proc = 0;
 +          release(&p->lock);
 +          break; // Exit inner loop after running one process
@@ -362,21 +436,41 @@ index 9d6cf3f..0af5488 100644
 +    }
 +    
 +#else
-+    // printf("bye\n");
++    // printf("hi\n");
 +    // DEFAULT ROUND ROBIN SCHEDULER (Your original code)
-     for(p = proc; p < &proc[NPROC]; p++) {
-       acquire(&p->lock);
-       if(p->state == RUNNABLE) {
--        // Switch to chosen process.  It is the process's job
--        // to release its lock and then reacquire it
--        // before jumping back to us.
++    for(p = proc; p < &proc[NPROC]; p++) {
++      acquire(&p->lock);
++      if(p->state == RUNNABLE) {
++        // Update timing: process is about to start running
++        acquire(&tickslock);
++        uint current_ticks = ticks;
++        
++        // Calculate wait time since process became runnable
++        // Use last_scheduled if it exists, otherwise use creation_time
++        uint wait_start = (p->last_scheduled > 0) ? p->last_scheduled : p->creation_time;
++        p->total_waittime += current_ticks - wait_start;
++        
++        release(&tickslock);
++
 +        // Switch to chosen process.
          p->state = RUNNING;
          c->proc = p;
++        
++        acquire(&tickslock);
++        uint start_tick = ticks;
++        release(&tickslock);
++        
          swtch(&c->context, &p->context);
  
          // Process is done running for now.
 -        // It should have changed its p->state before coming back.
++        // Update runtime
++        acquire(&tickslock);
++        uint end_tick = ticks;
++        p->total_runtime += end_tick - start_tick;
++        p->last_scheduled = end_tick;
++        release(&tickslock);
++        
          c->proc = 0;
          found = 1;
        }
@@ -396,7 +490,7 @@ index 9d6cf3f..0af5488 100644
  
  // Switch to scheduler.  Must hold only p->lock
  // and have changed proc->state. Saves and restores
-@@ -493,6 +720,7 @@ yield(void)
+@@ -493,6 +813,7 @@ yield(void)
    struct proc *p = myproc();
    acquire(&p->lock);
    p->state = RUNNABLE;
@@ -404,7 +498,7 @@ index 9d6cf3f..0af5488 100644
    sched();
    release(&p->lock);
  }
-@@ -655,8 +883,7 @@ either_copyin(void *dst, int user_src, uint64 src, uint64 len)
+@@ -655,8 +976,7 @@ either_copyin(void *dst, int user_src, uint64 src, uint64 len)
      return 0;
    }
  }
@@ -414,7 +508,7 @@ index 9d6cf3f..0af5488 100644
  // Runs when user types ^P on console.
  // No lock to avoid wedging a stuck machine further.
  void
-@@ -674,6 +901,18 @@ procdump(void)
+@@ -674,6 +994,18 @@ procdump(void)
    char *state;
  
    printf("\n");
@@ -433,7 +527,7 @@ index 9d6cf3f..0af5488 100644
    for(p = proc; p < &proc[NPROC]; p++){
      if(p->state == UNUSED)
        continue;
-@@ -681,7 +920,19 @@ procdump(void)
+@@ -681,7 +1013,19 @@ procdump(void)
        state = states[p->state];
      else
        state = "???";
@@ -456,7 +550,7 @@ index 9d6cf3f..0af5488 100644
    }
  }
 diff --git a/kernel/proc.h b/kernel/proc.h
-index d021857..aef88f2 100644
+index d021857..8e2b9b3 100644
 --- a/kernel/proc.h
 +++ b/kernel/proc.h
 @@ -77,6 +77,7 @@ struct trapframe {
@@ -467,13 +561,19 @@ index d021857..aef88f2 100644
  };
  
  enum procstate { UNUSED, USED, SLEEPING, RUNNABLE, RUNNING, ZOMBIE };
-@@ -91,6 +92,13 @@ struct proc {
+@@ -91,6 +92,19 @@ struct proc {
    int killed;                  // If non-zero, have been killed
    int xstate;                  // Exit status to be returned to parent's wait
    int pid;                     // Process ID
 +  uint creation_time;          // For FCFS, Add this line to store creation time
 +  int nice;                    // For CFS, Nice value for priority
 +  uint64 vruntime;             // For CFS, Virtual runtime
++  
++  // Process timing fields for performance measurement
++  uint start_time;             // When process started running
++  uint total_runtime;          // Total time spent running (in ticks)
++  uint total_waittime;         // Total time spent waiting (in ticks)
++  uint last_scheduled;         // Last time process was scheduled
 +  
 +  // MLFQ scheduling fields
 +  int queue;                   // Current MLFQ queue (0 = highest, 3 = lowest)
@@ -482,28 +582,30 @@ index d021857..aef88f2 100644
    // wait_lock must be held when using this:
    struct proc *parent;         // Parent process
 diff --git a/kernel/syscall.c b/kernel/syscall.c
-index 076d965..4c668a3 100644
+index 076d965..7bed1a8 100644
 --- a/kernel/syscall.c
 +++ b/kernel/syscall.c
-@@ -101,6 +101,8 @@ extern uint64 sys_unlink(void);
+@@ -101,6 +101,9 @@ extern uint64 sys_unlink(void);
  extern uint64 sys_link(void);
  extern uint64 sys_mkdir(void);
  extern uint64 sys_close(void);
 +extern uint64 sys_getreadcount(void); // // to return the number of bytes read
 +extern uint64 sys_procinfo(void);     // get process information including MLFQ queue
++extern uint64 sys_getprocstats(void); // get process timing statistics
  
  // An array mapping syscall numbers from syscall.h
  // to the function that handles the system call.
-@@ -126,6 +128,8 @@ static uint64 (*syscalls[])(void) = {
+@@ -126,6 +129,9 @@ static uint64 (*syscalls[])(void) = {
  [SYS_link]    sys_link,
  [SYS_mkdir]   sys_mkdir,
  [SYS_close]   sys_close,
 +[SYS_getreadcount] sys_getreadcount, // // to return the number of bytes read
 +[SYS_procinfo] sys_procinfo,         // get process information including MLFQ queue
++[SYS_getprocstats] sys_getprocstats, // get process timing statistics
  };
  
  void
-@@ -134,6 +138,10 @@ syscall(void)
+@@ -134,6 +140,10 @@ syscall(void)
    int num;
    struct proc *p = myproc();
  
@@ -515,15 +617,16 @@ index 076d965..4c668a3 100644
    if(num > 0 && num < NELEM(syscalls) && syscalls[num]) {
      // Use num to lookup the system call function for num, call it,
 diff --git a/kernel/syscall.h b/kernel/syscall.h
-index 3dd926d..d1a4fed 100644
+index 3dd926d..53c6222 100644
 --- a/kernel/syscall.h
 +++ b/kernel/syscall.h
-@@ -20,3 +20,5 @@
+@@ -20,3 +20,6 @@
  #define SYS_link   19
  #define SYS_mkdir  20
  #define SYS_close  21
 +#define SYS_getreadcount 22 // // return the number of bytes read
 +#define SYS_procinfo 23     // get process information including MLFQ queue
++#define SYS_getprocstats 24 // get process timing statistics
 \ No newline at end of file
 diff --git a/kernel/sysfile.c b/kernel/sysfile.c
 index d8234ce..251a5df 100644
@@ -555,7 +658,7 @@ index d8234ce..251a5df 100644
  
  uint64
 diff --git a/kernel/sysproc.c b/kernel/sysproc.c
-index 3044d00..63c5f00 100644
+index 3044d00..ba7a690 100644
 --- a/kernel/sysproc.c
 +++ b/kernel/sysproc.c
 @@ -7,6 +7,8 @@
@@ -567,7 +670,7 @@ index 3044d00..63c5f00 100644
  uint64
  sys_exit(void)
  {
-@@ -105,3 +107,42 @@ sys_uptime(void)
+@@ -105,3 +107,69 @@ sys_uptime(void)
    release(&tickslock);
    return xticks;
  }
@@ -604,6 +707,33 @@ index 3044d00..63c5f00 100644
 +      
 +      // Return queue level in high 16 bits, ticks in low 16 bits
 +      return (queue << 16) | (ticks_in_slice & 0xFFFF);
++    }
++    release(&p->lock);
++  }
++  
++  return -1; // Process not found
++}
++
++// Get process timing statistics
++uint64
++sys_getprocstats(void)
++{
++  int pid;
++  struct proc *p;
++  
++  argint(0, &pid);
++  
++  // Find the process with given PID
++  for(p = proc; p < &proc[NPROC]; p++){
++    acquire(&p->lock);
++    if(p->pid == pid && p->state != UNUSED){
++      uint total_runtime = p->total_runtime;
++      uint total_waittime = p->total_waittime;
++      
++      release(&p->lock);
++      
++      // Return runtime in high 32 bits, waittime in low 32 bits
++      return ((uint64)total_runtime << 32) | total_waittime;
 +    }
 +    release(&p->lock);
 +  }
@@ -1071,15 +1201,14 @@ index 0000000..7fd9809
 +
 diff --git a/user/schedulertest.c b/user/schedulertest.c
 new file mode 100644
-index 0000000..514385e
+index 0000000..dd6e2ba
 --- /dev/null
 +++ b/user/schedulertest.c
-@@ -0,0 +1,62 @@
-+  //LLM GENERATED CODE BEGINS
-+
+@@ -0,0 +1,68 @@
 +#include "kernel/types.h"
 +#include "kernel/stat.h"
 +#include "user/user.h"
++#include "kernel/fcntl.h"
 +
 +#define NUM_CHILDREN 10
 +#define WORK_ITERATIONS 50000000
@@ -1116,9 +1245,16 @@ index 0000000..514385e
 +    if(pid == 0) {
 +      // Child process
 +      int child_start = uptime();
++      int response_time = child_start - start_time;
 +      cpu_intensive_work(i);
 +      int child_end = uptime();
-+      printf("Child %d runtime: %d ticks\n", i, child_end - child_start);
++      int runtime = child_end - child_start;
++      int turnaround_time = child_end - start_time;
++      int wait_time = turnaround_time - runtime;
++      printf("Child %d runtime: %d ticks\n", i, runtime);
++      printf("Child %d response time: %d ticks\n", i, response_time);
++      printf("Child %d turnaround time: %d ticks\n", i, turnaround_time);
++      printf("Child %d wait time: %d ticks\n", i, wait_time);
 +      exit(0);
 +    } else if(pid < 0) {
 +      printf("Fork failed\n");
@@ -1159,25 +1295,27 @@ index 45fadb0..a2f5a20 100644
  
  char*
 diff --git a/user/user.h b/user/user.h
-index ac84de9..c8e0624 100644
+index ac84de9..eb74ce3 100644
 --- a/user/user.h
 +++ b/user/user.h
-@@ -24,6 +24,8 @@ int getpid(void);
+@@ -24,6 +24,9 @@ int getpid(void);
  char* sys_sbrk(int,int);
  int pause(int);
  int uptime(void);
 +int getreadcount(void); // Add this line
 +int procinfo(int pid);  // Get process MLFQ information
++uint64 getprocstats(int pid);  // Get process timing statistics
  
  // ulib.c
  int stat(const char*, struct stat*);
 diff --git a/user/usys.pl b/user/usys.pl
-index c5d4c3a..f73367d 100755
+index c5d4c3a..d57c1a2 100755
 --- a/user/usys.pl
 +++ b/user/usys.pl
-@@ -42,3 +42,5 @@ entry("getpid");
+@@ -42,3 +42,6 @@ entry("getpid");
  entry("sbrk");
  entry("pause");
  entry("uptime");
 +entry("getreadcount"); # Add this line
 +entry("procinfo");     # Get process MLFQ information
++entry("getprocstats"); # Get process timing statistics
