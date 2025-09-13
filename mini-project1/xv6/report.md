@@ -2,9 +2,30 @@
 
 ## 1. Introduction
 
-This report presents a comprehensive empirical analysis of three CPU scheduling algorithms implemented in XV6: Round Robin (RR), First-Come First-Served (FCFS), and Completely Fair Scheduler (CFS), and Multi-Level Feedback Queue (MLFQ). Using a standardized test with 10 CPU-intensive processes, we measured real performance data to evaluate scheduler effectiveness.
+This report presents a comprehensive empirical analysis of four CPU scheduling algorithms implemented in XV6: Round Robin (RR), First-Come First-Served (FCFS), Completely Fair Scheduler (CFS), and Multi-Level Feedback Queue (MLFQ). Using a standardized test with 10 CPU-intensive processes, we measured real performance data to evaluate scheduler effectiveness.
 
-## 2. Test Methodology
+## 2. Implementation Details
+
+The core logic for each scheduling algorithm was implemented within the scheduler() function in kernel/proc.c, using C preprocessor directives (#if defined(...)) to select the active scheduler at compile time. Key modifications were made to the process structure (struct proc) and the main scheduler loop to support each algorithm's specific logic and to gather performance metrics.
+
+**Performance Metrics Collection:** To enable a quantitative analysis, several fields were added to the struct proc: creation_time, total_runtime, total_waittime, and last_scheduled. These fields are updated within the main scheduler() loop just before a process is run and just after it yields the CPU, allowing for precise measurement of time spent running versus waiting.
+
+**Round Robin (RR):** This is the default implementation. Its logic involves iterating through the process table and executing the first RUNNABLE process it finds. After the process runs for a single time slice (preemption is handled in trap.c), the scheduler simply continues its search from the beginning of the process table for the next runnable process.
+
+**First-Come First-Served (FCFS):**
+- A creation_time field, recorded in ticks when a process is created, was added to the process structure.
+- The scheduler's selection logic was modified to iterate through all processes and find the RUNNABLE process with the lowest (earliest) creation_time. This process is then run to completion or until it voluntarily yields.
+
+**Completely Fair Scheduler (CFS):**
+- Two new fields were added to struct proc: vruntime (virtual runtime) and nice (a priority value). New processes are assigned a nice value and their initial vruntime is set to the minimum vruntime among all currently runnable processes to ensure fairness.
+- The scheduler selects the RUNNABLE process with the minimum vruntime for execution. The logic for updating a process's vruntime based on its execution time and nice value is handled during timer interrupts.
+
+**Multi-Level Feedback Queue (MLFQ):**
+- The process structure was augmented with queue (to track its current priority queue) and ticks_in_slice (to count time spent in the current slice).
+- The scheduler logic was re-written to iterate through four priority queues, from highest (0) to lowest (3). It executes the first RUNNABLE process it finds in the highest-priority non-empty queue.
+- Logic for demoting a process to a lower queue upon time slice expiration and for periodic priority boosts is handled in the timer interrupt handler. A process that yields voluntarily has its ticks_in_slice reset to 0.
+
+## 3. Test Methodology
 
 **Test Configuration:**
 - 10 CPU-intensive child processes with identical computational workload
@@ -12,7 +33,7 @@ This report presents a comprehensive empirical analysis of three CPU scheduling 
 - Consistent work iterations (50 million operations per process)
 - Measured metrics: Runtime, Response Time, Turnaround Time, Wait Time
 
-## 3. Performance Results Summary
+## 4. Performance Results Summary
 
 ### Comprehensive Performance Comparison
 
@@ -23,7 +44,7 @@ This report presents a comprehensive empirical analysis of three CPU scheduling 
 | **CFS** | 66.1 ticks | 18.4 ticks | 84.5 ticks | 18.4 ticks | Fair with variance |
 | **MLFQ** | 98.9 ticks | 5.0 ticks | 103.9 ticks | 5.0 ticks | Adaptive queuing |
 
-## 4. Detailed Scheduler Analysis
+## 5. Detailed Scheduler Analysis
 
 ### Round Robin Performance
 ```
@@ -84,7 +105,7 @@ Multi-level queue behavior:
 - **Queue Management**: Sophisticated queue demotion and priority boost mechanisms
 - **Moderate Overhead**: 98.9 ticks average runtime with adaptive optimization
 
-## 5. Comparative Analysis
+## 6. Comparative Analysis
 
 ### Responsiveness Ranking (Lower is Better)
 1. **Round Robin & MLFQ**: 5.0 ticks (tied for best responsiveness)
@@ -114,7 +135,7 @@ Multi-level queue behavior:
 - **Queue Migration**: Sophisticated adaptation to process behavior patterns
 - **Priority Boost**: Prevents starvation while maintaining responsiveness
 
-## 6. Scheduler Recommendations
+## 7. Scheduler Recommendations
 
 ### Interactive Systems (prioritizing user experience):
 **Recommended: Round Robin or MLFQ**
@@ -140,7 +161,7 @@ Multi-level queue behavior:
 - Excellent responsiveness with reasonable efficiency
 - Perfect for systems with both interactive and CPU-intensive applications
 
-## 7. Conclusion
+## 8. Conclusion
 
 Our empirical analysis reveals fundamental trade-offs in CPU scheduling:
 
@@ -157,4 +178,3 @@ Our empirical analysis reveals fundamental trade-offs in CPU scheduling:
 - **Most Adaptive**: MLFQ (queue migration with priority boost)
 
 The choice of scheduling algorithm significantly impacts system performance, with up to 91% improvement in responsiveness possible through proper scheduler selection based on workload characteristics.
-
