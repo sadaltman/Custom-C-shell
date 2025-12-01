@@ -1,0 +1,150 @@
+{
+    "testcase": {
+        "section": "D.2",
+        "description": "Tests a background command that involves both a pipe and output redirection.",
+        "cmds": [
+            {
+                "expect_exit": false,
+                "skip_prompt_check": false,
+                "cmd": "ls test | sort -r > bg_out.txt &",
+                "sequential_outputs": [],
+                "nonsequential_outputs": [
+                    {
+                        "text": "\\\\[1\\\\] \\\\d+",
+                        "is_re": true,
+                        "negative_match": false
+                    }
+                ],
+                "ignore_output": false,
+                "cwd_after": null
+            },
+            {
+                "expect_exit": false,
+                "skip_prompt_check": false,
+                "cmd": "cat bg_out.txt",
+                "sequential_outputs": [
+                    {
+                        "text": "folder3",
+                        "is_re": false,
+                        "negative_match": false
+                    },
+                    {
+                        "text": "folder2",
+                        "is_re": false,
+                        "negative_match": false
+                    },
+                    {
+                        "text": "folder1",
+                        "is_re": false,
+                        "negative_match": false
+                    },
+                    {
+                        "text": "file5.txt",
+                        "is_re": false,
+                        "negative_match": false
+                    },
+                    {
+                        "text": "file4.txt",
+                        "is_re": false,
+                        "negative_match": false
+                    }
+                ],
+                "nonsequential_outputs": [
+                    {
+                        "text": "(ls\\\\stest\\\\s\\\\|\\\\ssort\\\\s-r\\\\s>\\\\sbg_out.txt|ls\\\\stest|sort\\\\s-r\\\\s>\\\\sbg_out.txt|ls|sort) with pid \\\\d+ exited normally",
+                        "is_re": true,
+                        "negative_match": false
+                    }
+                ],
+                "ignore_output": false,
+                "cwd_after": null
+            },
+            {
+                "expect_exit": false,
+                "skip_prompt_check": false,
+                "cmd": "rm bg_out.txt",
+                "sequential_outputs": [],
+                "nonsequential_outputs": [],
+                "ignore_output": false,
+                "cwd_after": null
+            }
+        ],
+        "timeout": 2.0,
+        "strict_prompt": false,
+        "requires_test_folder": true
+    },
+    "events": [
+        {
+            "time": "2025-11-30T19:33:38.483483+05:30",
+            "type": "output",
+            "details": "<osnuser@osntesting:~> "
+        },
+        {
+            "time": "2025-11-30T19:33:38.483858+05:30",
+            "type": "input",
+            "details": "GenericCmd(expect_exit=False, skip_prompt_check=False, cmd='ls test | sort -r > bg_out.txt &', sequential_outputs=[], nonsequential_outputs=[Line(text='\\\\\\\\[1\\\\\\\\] \\\\\\\\d+', is_re=True, negative_match=False)], ignore_output=False, cwd_after=None)"
+        },
+        {
+            "time": "2025-11-30T19:33:38.535657+05:30",
+            "type": "output",
+            "details": "[1] 28"
+        },
+        {
+            "time": "2025-11-30T19:33:38.535929+05:30",
+            "type": "output",
+            "details": "<osnuser@osntesting:~> "
+        },
+        {
+            "time": "2025-11-30T19:33:38.536053+05:30",
+            "type": "input",
+            "details": "GenericCmd(expect_exit=False, skip_prompt_check=False, cmd='cat bg_out.txt', sequential_outputs=[Line(text='folder3', is_re=False, negative_match=False), Line(text='folder2', is_re=False, negative_match=False), Line(text='folder1', is_re=False, negative_match=False), Line(text='file5.txt', is_re=False, negative_match=False), Line(text='file4.txt', is_re=False, negative_match=False)], nonsequential_outputs=[Line(text='(ls\\\\\\\\stest\\\\\\\\s\\\\\\\\|\\\\\\\\ssort\\\\\\\\s-r\\\\\\\\s>\\\\\\\\sbg_out.txt|ls\\\\\\\\stest|sort\\\\\\\\s-r\\\\\\\\s>\\\\\\\\sbg_out.txt|ls|sort) with pid \\\\\\\\d+ exited normally', is_re=True, negative_match=False)], ignore_output=False, cwd_after=None)"
+        },
+        {
+            "time": "2025-11-30T19:33:38.590431+05:30",
+            "type": "output",
+            "details": "ls test | sort -r with pid 28 exited normally"
+        },
+        {
+            "time": "2025-11-30T19:33:38.591029+05:30",
+            "type": "output",
+            "details": "folder3"
+        },
+        {
+            "time": "2025-11-30T19:33:38.591191+05:30",
+            "type": "output",
+            "details": "folder2"
+        },
+        {
+            "time": "2025-11-30T19:33:38.591309+05:30",
+            "type": "output",
+            "details": "folder1"
+        },
+        {
+            "time": "2025-11-30T19:33:38.591421+05:30",
+            "type": "output",
+            "details": "file5.txt"
+        },
+        {
+            "time": "2025-11-30T19:33:38.591560+05:30",
+            "type": "output",
+            "details": "file4.txt"
+        },
+        {
+            "time": "2025-11-30T19:33:38.591673+05:30",
+            "type": "output",
+            "details": "<osnuser@osntesting:~> "
+        },
+        {
+            "time": "2025-11-30T19:33:38.591801+05:30",
+            "type": "input",
+            "details": "GenericCmd(expect_exit=False, skip_prompt_check=False, cmd='rm bg_out.txt', sequential_outputs=[], nonsequential_outputs=[], ignore_output=False, cwd_after=None)"
+        },
+        {
+            "time": "2025-11-30T19:33:38.645530+05:30",
+            "type": "output",
+            "details": "<osnuser@osntesting:~> "
+        }
+    ],
+    "raw_log": "##### START RAW OUTPUT #####\n<osnuser@osntesting:~> ls test | sort -r > bg_out.txt &\n[1] 28\r\n<osnuser@osntesting:~> cat bg_out.txt\n\r\nls test | sort -r with pid 28 exited normally\r\nfolder3\r\nfolder2\r\nfolder1\r\nfile5.txt\r\nfile4.txt\r\n<osnuser@osntesting:~> rm bg_out.txt\n<osnuser@osntesting:~> ",
+    "py_log": "2025-11-30 19:33:37,494 - tester.657d2fee-c94d-42cb-b2eb-77e2e62df505 - INFO - Spawned child:\n    <pexpect.pty_spawn.spawn object at 0x7cb2fc2ea2a0>\n    command: /usr/bin/docker\n    args: [b'/usr/bin/docker', b'run', b'--name', b'tester_9fb5ddc384da468c9abea4ffad3f89e8', b'-i', b'-t', b'--rm', b'--init', b'-h', b'osntesting', b'-v', b'/tmp/tmp50no6nad:/app', b'-w', b'/app', b'shell_tester:latest', b'/app/shell.out']\n    buffer (last 100 chars): ''\n    before (last 100 chars): ''\n    after: None\n    match: None\n    match_index: None\n    exitstatus: None\n    flag_eof: False\n    pid: 1345583\n    child_fd: 27\n    closed: False\n    timeout: 2.0\n    delimiter: <class 'pexpect.exceptions.EOF'>\n    logfile: <tester.FlexibleIO object at 0x7cb2ff3fb580>\n    logfile_read: None\n    logfile_send: None\n    maxread: 2000\n    ignorecase: False\n    searchwindowsize: None\n    delaybeforesend: 0.05\n    delayafterclose: 0.1\n    delayafterterminate: 0.1\n2025-11-30 19:33:38,483 - tester.657d2fee-c94d-42cb-b2eb-77e2e62df505 - DEBUG - Received event:\n    {\n        \"time\": \"2025-11-30T19:33:38.483483+05:30\",\n        \"type\": \"output\",\n        \"details\": \"<osnuser@osntesting:~> \"\n    }\n2025-11-30 19:33:38,483 - tester.657d2fee-c94d-42cb-b2eb-77e2e62df505 - DEBUG - Received event:\n    {\n        \"time\": \"2025-11-30T19:33:38.483858+05:30\",\n        \"type\": \"input\",\n        \"details\": \"GenericCmd(expect_exit=False, skip_prompt_check=False, cmd='ls test | sort -r > bg_out.txt &', sequential_outputs=[], nonsequential_outputs=[Line(text='\\\\\\\\\\\\\\\\[1\\\\\\\\\\\\\\\\] \\\\\\\\\\\\\\\\d+', is_re=True, negative_match=False)], ignore_output=False, cwd_after=None)\"\n    }\n2025-11-30 19:33:38,535 - tester.657d2fee-c94d-42cb-b2eb-77e2e62df505 - DEBUG - Received event:\n    {\n        \"time\": \"2025-11-30T19:33:38.535657+05:30\",\n        \"type\": \"output\",\n        \"details\": \"[1] 28\"\n    }\n2025-11-30 19:33:38,535 - tester.657d2fee-c94d-42cb-b2eb-77e2e62df505 - DEBUG - Received event:\n    {\n        \"time\": \"2025-11-30T19:33:38.535929+05:30\",\n        \"type\": \"output\",\n        \"details\": \"<osnuser@osntesting:~> \"\n    }\n2025-11-30 19:33:38,536 - tester.657d2fee-c94d-42cb-b2eb-77e2e62df505 - DEBUG - Received event:\n    {\n        \"time\": \"2025-11-30T19:33:38.536053+05:30\",\n        \"type\": \"input\",\n        \"details\": \"GenericCmd(expect_exit=False, skip_prompt_check=False, cmd='cat bg_out.txt', sequential_outputs=[Line(text='folder3', is_re=False, negative_match=False), Line(text='folder2', is_re=False, negative_match=False), Line(text='folder1', is_re=False, negative_match=False), Line(text='file5.txt', is_re=False, negative_match=False), Line(text='file4.txt', is_re=False, negative_match=False)], nonsequential_outputs=[Line(text='(ls\\\\\\\\\\\\\\\\stest\\\\\\\\\\\\\\\\s\\\\\\\\\\\\\\\\|\\\\\\\\\\\\\\\\ssort\\\\\\\\\\\\\\\\s-r\\\\\\\\\\\\\\\\s>\\\\\\\\\\\\\\\\sbg_out.txt|ls\\\\\\\\\\\\\\\\stest|sort\\\\\\\\\\\\\\\\s-r\\\\\\\\\\\\\\\\s>\\\\\\\\\\\\\\\\sbg_out.txt|ls|sort) with pid \\\\\\\\\\\\\\\\d+ exited normally', is_re=True, negative_match=False)], ignore_output=False, cwd_after=None)\"\n    }\n2025-11-30 19:33:38,590 - tester.657d2fee-c94d-42cb-b2eb-77e2e62df505 - DEBUG - Received event:\n    {\n        \"time\": \"2025-11-30T19:33:38.590431+05:30\",\n        \"type\": \"output\",\n        \"details\": \"ls test | sort -r with pid 28 exited normally\"\n    }\n2025-11-30 19:33:38,591 - tester.657d2fee-c94d-42cb-b2eb-77e2e62df505 - DEBUG - Received event:\n    {\n        \"time\": \"2025-11-30T19:33:38.591029+05:30\",\n        \"type\": \"output\",\n        \"details\": \"folder3\"\n    }\n2025-11-30 19:33:38,591 - tester.657d2fee-c94d-42cb-b2eb-77e2e62df505 - DEBUG - Received event:\n    {\n        \"time\": \"2025-11-30T19:33:38.591191+05:30\",\n        \"type\": \"output\",\n        \"details\": \"folder2\"\n    }\n2025-11-30 19:33:38,591 - tester.657d2fee-c94d-42cb-b2eb-77e2e62df505 - DEBUG - Received event:\n    {\n        \"time\": \"2025-11-30T19:33:38.591309+05:30\",\n        \"type\": \"output\",\n        \"details\": \"folder1\"\n    }\n2025-11-30 19:33:38,591 - tester.657d2fee-c94d-42cb-b2eb-77e2e62df505 - DEBUG - Received event:\n    {\n        \"time\": \"2025-11-30T19:33:38.591421+05:30\",\n        \"type\": \"output\",\n        \"details\": \"file5.txt\"\n    }\n2025-11-30 19:33:38,591 - tester.657d2fee-c94d-42cb-b2eb-77e2e62df505 - DEBUG - Received event:\n    {\n        \"time\": \"2025-11-30T19:33:38.591560+05:30\",\n        \"type\": \"output\",\n        \"details\": \"file4.txt\"\n    }\n2025-11-30 19:33:38,591 - tester.657d2fee-c94d-42cb-b2eb-77e2e62df505 - DEBUG - Received event:\n    {\n        \"time\": \"2025-11-30T19:33:38.591673+05:30\",\n        \"type\": \"output\",\n        \"details\": \"<osnuser@osntesting:~> \"\n    }\n2025-11-30 19:33:38,591 - tester.657d2fee-c94d-42cb-b2eb-77e2e62df505 - DEBUG - Received event:\n    {\n        \"time\": \"2025-11-30T19:33:38.591801+05:30\",\n        \"type\": \"input\",\n        \"details\": \"GenericCmd(expect_exit=False, skip_prompt_check=False, cmd='rm bg_out.txt', sequential_outputs=[], nonsequential_outputs=[], ignore_output=False, cwd_after=None)\"\n    }\n2025-11-30 19:33:38,645 - tester.657d2fee-c94d-42cb-b2eb-77e2e62df505 - DEBUG - Received event:\n    {\n        \"time\": \"2025-11-30T19:33:38.645530+05:30\",\n        \"type\": \"output\",\n        \"details\": \"<osnuser@osntesting:~> \"\n    }\n2025-11-30 19:33:39,358 - tester.657d2fee-c94d-42cb-b2eb-77e2e62df505 - WARNING - Failed to remove container tester_9fb5ddc384da468c9abea4ffad3f89e8: 409 Client Error for http+docker://localhost/v1.51/containers/ca7cafc42d8cca5eac527e3d715088053894046ea69afeb589d331b2c490f1a0?v=False&link=False&force=True: Conflict (\"removal of container ca7cafc42d8cca5eac527e3d715088053894046ea69afeb589d331b2c490f1a0 is already in progress\")\n2025-11-30 19:33:39,358 - tester.657d2fee-c94d-42cb-b2eb-77e2e62df505 - INFO - Finished running testcase. Child info at exit:\n    <pexpect.pty_spawn.spawn object at 0x7cb2fc2ea2a0>\n    command: /usr/bin/docker\n    args: [b'/usr/bin/docker', b'run', b'--name', b'tester_9fb5ddc384da468c9abea4ffad3f89e8', b'-i', b'-t', b'--rm', b'--init', b'-h', b'osntesting', b'-v', b'/tmp/tmp50no6nad:/app', b'-w', b'/app', b'shell_tester:latest', b'/app/shell.out']\n    buffer (last 100 chars): ''\n    before (last 100 chars): ''\n    after: '<osnuser@osntesting:~> '\n    match: <re.Match object; span=(0, 23), match='<osnuser@osntesting:~> '>\n    match_index: 0\n    exitstatus: None\n    flag_eof: False\n    pid: 1345583\n    child_fd: -1\n    closed: True\n    timeout: 2.0\n    delimiter: <class 'pexpect.exceptions.EOF'>\n    logfile: <tester.FlexibleIO object at 0x7cb2ff3fb580>\n    logfile_read: None\n    logfile_send: None\n    maxread: 2000\n    ignorecase: False\n    searchwindowsize: None\n    delaybeforesend: 0.05\n    delayafterclose: 0.1\n    delayafterterminate: 0.1\n2025-11-30 19:33:39,361 - tester.657d2fee-c94d-42cb-b2eb-77e2e62df505 - INFO - Cleaned up temp_dir: /tmp/tmp50no6nad\n"
+}

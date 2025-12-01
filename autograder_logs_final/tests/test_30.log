@@ -1,0 +1,55 @@
+{
+    "testcase": {
+        "section": "A.3",
+        "description": "Tests valid syntax with filenames/command names containing special characters permitted by the grammar.",
+        "cmds": [
+            {
+                "expect_exit": false,
+                "skip_prompt_check": false,
+                "cmd": "/usr/bin/gcc-11 src/main.o -o a.out",
+                "sequential_outputs": [],
+                "nonsequential_outputs": [
+                    {
+                        "text": "Invalid Syntax!",
+                        "is_re": false,
+                        "negative_match": true
+                    }
+                ],
+                "ignore_output": true,
+                "cwd_after": null
+            }
+        ],
+        "timeout": 2.0,
+        "strict_prompt": false,
+        "requires_test_folder": false
+    },
+    "events": [
+        {
+            "time": "2025-11-30T05:26:07.271729+05:30",
+            "type": "output",
+            "details": "<osnuser@osntesting:~> "
+        },
+        {
+            "time": "2025-11-30T05:26:07.272488+05:30",
+            "type": "input",
+            "details": "GenericCmd(expect_exit=False, skip_prompt_check=False, cmd='/usr/bin/gcc-11 src/main.o -o a.out', sequential_outputs=[], nonsequential_outputs=[Line(text='Invalid Syntax!', is_re=False, negative_match=True)], ignore_output=True, cwd_after=None)"
+        },
+        {
+            "time": "2025-11-30T05:26:07.380392+05:30",
+            "type": "output",
+            "details": "/usr/bin/ld: cannot find src/main.o: No such file or directory"
+        },
+        {
+            "time": "2025-11-30T05:26:07.383356+05:30",
+            "type": "output",
+            "details": "collect2: error: ld returned 1 exit status"
+        },
+        {
+            "time": "2025-11-30T05:26:07.384424+05:30",
+            "type": "output",
+            "details": "<osnuser@osntesting:~> "
+        }
+    ],
+    "raw_log": "##### START RAW OUTPUT #####\n<osnuser@osntesting:~> /usr/bin/gcc-11 src/main.o -o a.out\n/usr/bin/ld: cannot find src/main.o: No such file or directory\r\ncollect2: error: ld returned 1 exit status\r\n<osnuser@osntesting:~> ",
+    "py_log": "2025-11-30 05:26:05,809 - tester.b91d5d6a-0987-4861-b1f4-1b413213645a - INFO - Spawned child:\n    <pexpect.pty_spawn.spawn object at 0x7984fa7b3950>\n    command: /usr/bin/docker\n    args: [b'/usr/bin/docker', b'run', b'--name', b'tester_54736dbb39cb4dc1be84aaa8a5d13737', b'-i', b'-t', b'--rm', b'--init', b'-h', b'osntesting', b'-v', b'/tmp/tmpkfjv_8hy:/app', b'-w', b'/app', b'shell_tester:latest', b'/app/shell.out']\n    buffer (last 100 chars): ''\n    before (last 100 chars): ''\n    after: None\n    match: None\n    match_index: None\n    exitstatus: None\n    flag_eof: False\n    pid: 2765102\n    child_fd: 198\n    closed: False\n    timeout: 2.0\n    delimiter: <class 'pexpect.exceptions.EOF'>\n    logfile: <tester.FlexibleIO object at 0x798518641480>\n    logfile_read: None\n    logfile_send: None\n    maxread: 2000\n    ignorecase: False\n    searchwindowsize: None\n    delaybeforesend: 0.05\n    delayafterclose: 0.1\n    delayafterterminate: 0.1\n2025-11-30 05:26:07,271 - tester.b91d5d6a-0987-4861-b1f4-1b413213645a - DEBUG - Received event:\n    {\n        \"time\": \"2025-11-30T05:26:07.271729+05:30\",\n        \"type\": \"output\",\n        \"details\": \"<osnuser@osntesting:~> \"\n    }\n2025-11-30 05:26:07,272 - tester.b91d5d6a-0987-4861-b1f4-1b413213645a - DEBUG - Received event:\n    {\n        \"time\": \"2025-11-30T05:26:07.272488+05:30\",\n        \"type\": \"input\",\n        \"details\": \"GenericCmd(expect_exit=False, skip_prompt_check=False, cmd='/usr/bin/gcc-11 src/main.o -o a.out', sequential_outputs=[], nonsequential_outputs=[Line(text='Invalid Syntax!', is_re=False, negative_match=True)], ignore_output=True, cwd_after=None)\"\n    }\n2025-11-30 05:26:07,380 - tester.b91d5d6a-0987-4861-b1f4-1b413213645a - DEBUG - Received event:\n    {\n        \"time\": \"2025-11-30T05:26:07.380392+05:30\",\n        \"type\": \"output\",\n        \"details\": \"/usr/bin/ld: cannot find src/main.o: No such file or directory\"\n    }\n2025-11-30 05:26:07,383 - tester.b91d5d6a-0987-4861-b1f4-1b413213645a - DEBUG - Received event:\n    {\n        \"time\": \"2025-11-30T05:26:07.383356+05:30\",\n        \"type\": \"output\",\n        \"details\": \"collect2: error: ld returned 1 exit status\"\n    }\n2025-11-30 05:26:07,384 - tester.b91d5d6a-0987-4861-b1f4-1b413213645a - DEBUG - Received event:\n    {\n        \"time\": \"2025-11-30T05:26:07.384424+05:30\",\n        \"type\": \"output\",\n        \"details\": \"<osnuser@osntesting:~> \"\n    }\n2025-11-30 05:26:08,256 - tester.b91d5d6a-0987-4861-b1f4-1b413213645a - WARNING - Failed to remove container tester_54736dbb39cb4dc1be84aaa8a5d13737: 409 Client Error for http+docker://localhost/v1.51/containers/4265df935c8521a87c1c431d4b76ed018196d857f6e10a668310beec98203eb0?v=False&link=False&force=True: Conflict (\"removal of container 4265df935c8521a87c1c431d4b76ed018196d857f6e10a668310beec98203eb0 is already in progress\")\n2025-11-30 05:26:08,256 - tester.b91d5d6a-0987-4861-b1f4-1b413213645a - INFO - Finished running testcase. Child info at exit:\n    <pexpect.pty_spawn.spawn object at 0x7984fa7b3950>\n    command: /usr/bin/docker\n    args: [b'/usr/bin/docker', b'run', b'--name', b'tester_54736dbb39cb4dc1be84aaa8a5d13737', b'-i', b'-t', b'--rm', b'--init', b'-h', b'osntesting', b'-v', b'/tmp/tmpkfjv_8hy:/app', b'-w', b'/app', b'shell_tester:latest', b'/app/shell.out']\n    buffer (last 100 chars): ''\n    before (last 100 chars): ''\n    after: '<osnuser@osntesting:~> '\n    match: <re.Match object; span=(0, 23), match='<osnuser@osntesting:~> '>\n    match_index: 0\n    exitstatus: None\n    flag_eof: False\n    pid: 2765102\n    child_fd: -1\n    closed: True\n    timeout: 2.0\n    delimiter: <class 'pexpect.exceptions.EOF'>\n    logfile: <tester.FlexibleIO object at 0x798518641480>\n    logfile_read: None\n    logfile_send: None\n    maxread: 2000\n    ignorecase: False\n    searchwindowsize: None\n    delaybeforesend: 0.05\n    delayafterclose: 0.1\n    delayafterterminate: 0.1\n2025-11-30 05:26:08,256 - tester.b91d5d6a-0987-4861-b1f4-1b413213645a - INFO - Cleaned up temp_dir: /tmp/tmpkfjv_8hy\n"
+}
